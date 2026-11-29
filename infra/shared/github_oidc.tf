@@ -44,8 +44,9 @@ resource "aws_iam_role" "github_deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          # main branch of this repo only: PRs, forks and other branches get no token that matches
-          "token.actions.githubusercontent.com:sub" = "repo:parkjoshua0212/Tradingbot:ref:refs/heads/main"
+          # main branch of this repo only: PRs, forks and other branches get no token that matches.
+          # The repo uses GitHub's immutable subject (owner@id/repo@id), so a renamed or re-created repo cannot match.
+          "token.actions.githubusercontent.com:sub" = "repo:parkjoshua0212@230341126/Tradingbot@1402600725:ref:refs/heads/main"
         }
       }
     }]
@@ -65,7 +66,7 @@ resource "aws_iam_role_policy" "github_deploy" {
         Effect = "Allow"
         Action = [
           "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
-          "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages",
+          "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:DescribeRepositories", # aws_ecr_image most_recent looks up the repo first
           "ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy", # Lambda adds its pull grant to the repo policy as the caller
         ]
         Resource = aws_ecr_repository.bot.arn
