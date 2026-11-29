@@ -124,7 +124,8 @@ resource "aws_cloudwatch_log_group" "bot" {
 }
 
 resource "aws_iam_role" "bot" {
-  name = local.name
+  name                 = local.name
+  permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.me.account_id}:policy/tradingbot-boundary" # infra/shared; caps what CI can grant this role
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
