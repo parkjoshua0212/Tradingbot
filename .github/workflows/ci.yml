@@ -69,8 +69,11 @@ jobs:
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
-          image="$REGISTRY/$REPO:$GITHUB_SHA"
-          if out=$(aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$GITHUB_SHA" 2>&1); then
+          # tag = hash of what goes into the image (keep in sync with .dockerignore), so infra/test-only pushes reuse it
+          tag="src-$(git ls-files -z -- Dockerfile requirements.txt config.toml ':(glob)*.py' ':!:test_*.py' ':!:smoke_test.py' \
+            | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
+          image="$REGISTRY/$REPO:$tag"
+          if out=$(aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$tag" 2>&1); then
             echo "$image already exists, skipping build (tags are IMMUTABLE)"
           elif grep -q ImageNotFoundException <<<"$out"; then
             docker build --platform linux/arm64 --provenance=false -t "$image" .

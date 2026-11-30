@@ -67,7 +67,7 @@ resource "aws_iam_role_policy" "github_deploy" {
         Action = [
           "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
           "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:DescribeRepositories", # aws_ecr_image most_recent looks up the repo first
-          "ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy", # Lambda adds its pull grant to the repo policy as the caller
+          "ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy",                                                # Lambda adds its pull grant to the repo policy as the caller
         ]
         Resource = aws_ecr_repository.bot.arn
       },
