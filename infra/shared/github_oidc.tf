@@ -8,6 +8,11 @@ locals {
   region   = data.aws_region.current.region
   envs     = ["dev", "prod"]
   dev_role = "arn:aws:iam::${local.acct}:role/tradingbot-dev"
+  # prod names, all created by modules/bot with env = "prod"
+  prod_role       = "arn:aws:iam::${local.acct}:role/tradingbot-prod"
+  prod_sched_role = "arn:aws:iam::${local.acct}:role/tradingbot-prod-scheduler"
+  prod_fn         = "arn:aws:lambda:${local.region}:${local.acct}:function:tradingbot-prod"
+  prod_topic      = "arn:aws:sns:${local.region}:${local.acct}:tradingbot-prod-alerts"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -28,6 +33,7 @@ resource "aws_iam_policy" "boundary" {
       { Sid = "StateList", Effect = "Allow", Action = "s3:ListBucket", Resource = [for e in local.envs : "arn:aws:s3:::tradingbot-${e}-state-${local.acct}"] },
       { Sid = "Claims", Effect = "Allow", Action = "dynamodb:PutItem", Resource = [for e in local.envs : "arn:aws:dynamodb:${local.region}:${local.acct}:table/tradingbot-${e}"] },
       { Sid = "Secrets", Effect = "Allow", Action = "ssm:GetParametersByPath", Resource = [for e in local.envs : "arn:aws:ssm:${local.region}:${local.acct}:parameter/tradingbot/${e}"] },
+      { Sid = "SchedulerInvoke", Effect = "Allow", Action = "lambda:InvokeFunction", Resource = local.prod_fn }, # tradingbot-prod-scheduler
       { Sid = "DecryptViaSsm", Effect = "Allow", Action = "kms:Decrypt", Resource = "*", Condition = { StringEquals = { "kms:ViaService" = "ssm.${local.region}.amazonaws.com" } } },
     ]
   })
@@ -101,6 +107,88 @@ resource "aws_iam_role_policy" "github_deploy" {
       { Sid = "NoPublicLambda", Effect = "Deny", Action = ["lambda:AddPermission", "lambda:RemovePermission", "lambda:CreateFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig"], Resource = "*" },
     ]
   })
+}
+
+# Prod deploy role: only jobs running in the GitHub environment "prod" (required reviewer, main only) get a matching token.
+resource "aws_iam_role" "github_deploy_prod" {
+  name = "tradingbot-github-deploy-prod"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          # an environment job's sub names the environment, not the branch: the environment's branch rule (main) does that check
+          "token.actions.githubusercontent.com:sub" = "repo:parkjoshua0212@230341126/Tradingbot@1402600725:environment:prod"
+        }
+      }
+    }]
+  })
+}
+
+# Same shape as deploy-dev, prod names only. No ECR push: prod only runs images dev already runs.
+resource "aws_iam_role_policy" "github_deploy_prod" {
+  name = "deploy-prod"
+  role = aws_iam_role.github_deploy_prod.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "EcrRead"
+        Effect   = "Allow"
+        Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages", "ecr:DescribeRepositories", "ecr:GetRepositoryPolicy", "ecr:SetRepositoryPolicy"]
+        Resource = aws_ecr_repository.bot.arn
+      },
+      { Sid = "TfStateList", Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::tradingbot-tfstate-${local.acct}", Condition = { StringLike = { "s3:prefix" = ["prod/*", "env:/*"] } } },
+      { Sid = "TfStateObjects", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = "arn:aws:s3:::tradingbot-tfstate-${local.acct}/prod/*" },
+      { Sid = "ProdBucket", Effect = "Allow", Action = "s3:*", Resource = "arn:aws:s3:::tradingbot-prod-state-${local.acct}" },
+      { Sid = "ProdTable", Effect = "Allow", Action = "dynamodb:*", Resource = "arn:aws:dynamodb:${local.region}:${local.acct}:table/tradingbot-prod" },
+      {
+        Sid      = "ProdParams"
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:AddTagsToResource", "ssm:RemoveTagsFromResource", "ssm:ListTagsForResource"]
+        Resource = "arn:aws:ssm:${local.region}:${local.acct}:parameter/tradingbot/prod/*"
+      },
+      { Sid = "DescribeParams", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*" },
+      { Sid = "ProdLogs", Effect = "Allow", Action = "logs:*", Resource = ["arn:aws:logs:${local.region}:${local.acct}:log-group:/aws/lambda/tradingbot-prod", "arn:aws:logs:${local.region}:${local.acct}:log-group:/aws/lambda/tradingbot-prod:*"] },
+      { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
+      { Sid = "ProdFunction", Effect = "Allow", Action = "lambda:*", Resource = [local.prod_fn, "${local.prod_fn}:*"] },
+      { Sid = "ProdRolesRead", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole"], Resource = [local.prod_role, local.prod_sched_role] },
+      {
+        Sid       = "ProdRolesWriteBounded"
+        Effect    = "Allow"
+        Action    = ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary"]
+        Resource  = [local.prod_role, local.prod_sched_role]
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.boundary.arn } }
+      },
+      { Sid = "PassBotRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.prod_role, Condition = { StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" } } },
+      { Sid = "PassSchedulerRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.prod_sched_role, Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } } },
+      {
+        Sid      = "ProdSchedule"
+        Effect   = "Allow"
+        Action   = ["scheduler:GetSchedule", "scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:DeleteSchedule"]
+        Resource = "arn:aws:scheduler:${local.region}:${local.acct}:schedule/default/tradingbot-prod"
+      },
+      { Sid = "ProdTopic", Effect = "Allow", Action = "sns:*", Resource = [local.prod_topic, "${local.prod_topic}:*"] }, # :* = its subscriptions
+      {
+        Sid      = "ProdAlarm"
+        Effect   = "Allow"
+        Action   = ["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:TagResource", "cloudwatch:UntagResource"]
+        Resource = "arn:aws:cloudwatch:${local.region}:${local.acct}:alarm:tradingbot-prod-errors"
+      },
+      { Sid = "DescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "*" }, # read-only
+      { Sid = "KeepBoundary", Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+      # lambda:* must not let CI open the function up, or run it: an invoke here places real (paper) orders
+      { Sid = "NoPublicOrInvoke", Effect = "Deny", Action = ["lambda:AddPermission", "lambda:RemovePermission", "lambda:CreateFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig", "lambda:InvokeFunction"], Resource = "*" },
+    ]
+  })
+}
+
+output "github_deploy_prod_role_arn" {
+  value = aws_iam_role.github_deploy_prod.arn
 }
 
 output "github_deploy_role_arn" {

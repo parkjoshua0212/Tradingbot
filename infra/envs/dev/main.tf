@@ -16,9 +16,15 @@ provider "aws" {
   region = "ap-northeast-2"
 }
 
+variable "image_uri" {
+  type        = string
+  description = "CI passes the digest of the src-<hash> image it built. By hand: aws lambda get-function --function-name tradingbot-dev --query Code.ImageUri --output text"
+}
+
 module "bot" {
-  source = "../../modules/bot"
-  env    = "dev"
+  source    = "../../modules/bot"
+  env       = "dev"
+  image_uri = var.image_uri
 }
 
 output "function_name" {

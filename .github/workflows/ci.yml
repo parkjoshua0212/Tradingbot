@@ -36,7 +36,7 @@ jobs:
       - run: terraform fmt -check -recursive infra
       - name: validate
         run: |
-          for d in infra/bootstrap infra/shared infra/envs/dev; do
+          for d in infra/bootstrap infra/shared infra/envs/dev infra/envs/prod; do
             terraform -chdir="$d" init -backend=false -input=false
             terraform -chdir="$d" validate
           done
@@ -51,6 +51,8 @@ jobs:
     concurrency:
       group: deploy-dev
       cancel-in-progress: false # never kill a terraform apply halfway (stale lock, partial state)
+    outputs:
+      image_uri: ${{ steps.build.outputs.uri }} # what dev was just applied with; deploy-prod promotes exactly this
     env:
       AWS_REGION: ap-northeast-2
       REPO: tradingbot
@@ -65,7 +67,8 @@ jobs:
           allowed-account-ids: "622056304769"
       - id: ecr
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
-      - name: build and push image
+      - id: build
+        name: build and push image
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
@@ -82,13 +85,51 @@ jobs:
             echo "$out" >&2
             exit 1
           fi
+          digest=$(aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$tag" --query 'imageDetails[0].imageDigest' --output text)
+          echo "uri=$REGISTRY/$REPO@$digest" >> "$GITHUB_OUTPUT"
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.17.2
           terraform_wrapper: false
       - name: terraform apply (dev)
         working-directory: infra/envs/dev
+        env:
+          IMAGE_URI: ${{ steps.build.outputs.uri }}
         run: |
           terraform init -input=false
-          terraform plan -input=false -out=tfplan
+          terraform plan -input=false -var "image_uri=$IMAGE_URI" -out=tfplan
+          terraform apply -input=false tfplan
+
+  deploy-prod:
+    needs: deploy-dev
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: prod # waits for the required reviewer; only then does the job get the environment:prod OIDC subject
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: arn:aws:iam::622056304769:role/tradingbot-github-deploy-prod
+          aws-region: ap-northeast-2
+          allowed-account-ids: "622056304769"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - name: terraform apply (prod)
+        working-directory: infra/envs/prod
+        env:
+          IMAGE_URI: ${{ needs.deploy-dev.outputs.image_uri }} # via env, never ${{ }} inside run: (script injection)
+          TF_VAR_alert_email: ${{ secrets.ALERT_EMAIL }} # sensitive in Terraform, masked by Actions
+        run: |
+          terraform init -input=false
+          terraform plan -input=false -var "image_uri=$IMAGE_URI" -out=tfplan # empty/non-digest URI fails validation
           terraform apply -input=false tfplan
