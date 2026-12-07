@@ -73,7 +73,7 @@ jobs:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
           # tag = hash of what goes into the image (keep in sync with .dockerignore), so infra/test-only pushes reuse it
-          tag="src-$(git ls-files -z -- Dockerfile requirements.txt config.toml ':(glob)*.py' ':!:test_*.py' ':!:smoke_test.py' \
+          tag="src-$(git ls-files -z -- Dockerfile requirements.txt config.toml ':(glob)*.py' ':!:test_*.py' ':!:smoke_test.py' ':!:conftest.py' \
             | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)"
           image="$REGISTRY/$REPO:$tag"
           if out=$(aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$tag" 2>&1); then

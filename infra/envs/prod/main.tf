@@ -33,7 +33,7 @@ module "bot" {
   dry_run          = "0"
   image_uri        = var.image_uri
   alert_email      = var.alert_email
-  schedule_enabled = false # cutover: flip to true in the same step you disable the Windows task
+  schedule_enabled = true # cut over from the home PC on 2026-12-01 (Windows task disabled); false pauses trading
 }
 
 output "function_name" {

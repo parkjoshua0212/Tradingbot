@@ -5,3 +5,4 @@
 !requirements.txt
 test_*.py
 smoke_test.py
+conftest.py

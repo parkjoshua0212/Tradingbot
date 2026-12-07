@@ -64,7 +64,7 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | Lambda + EventBridge Scheduler | One ~35 s run a day: pay per run instead of an always-on server. |
-| Container image, arm64 | pandas + pykrx exceed Lambda's 250 MB zip limit; Graviton is cheaper. |
+| Container image, arm64 | The installed packages (pandas, numpy, pykrx and their dependencies) take 257 MB, over Lambda's 250 MB unzipped limit for zip deployments; Graviton is cheaper. |
 | No retries (Scheduler and Lambda async) | A retried run could place orders twice. The DynamoDB claim is the backstop. |
 | State in S3, not a database | The bot already keeps a small JSON ledger; a versioned bucket gives history and rollback for free. |
 | DynamoDB provisioned 1/1 | Covered by the always-free tier (on-demand is not). |
