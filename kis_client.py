@@ -93,8 +93,9 @@ class KISClient:
         return self._token["token"]
 
     # --- transport ---
-    def _call(self, method, path, tr_id, *, params=None, body=None, retries=3):
-        """Retries (backoff) only for GET. A POST (order) is sent exactly once."""
+    def _call(self, method, path, tr_id, *, params=None, body=None, retries=6):
+        """Retries only for GET, 31 s of backoff in total: the mock ledger can reject reads for several seconds after the open
+        (EGW00215). A POST (order) is sent exactly once."""
         url = f"{self.base_url}{path}"
         headers = {"authorization": f"Bearer {self.token()}", "appkey": self.key, "appsecret": self.secret,
                    "tr_id": tr_id, "custtype": "P", "content-type": "application/json; charset=utf-8"}

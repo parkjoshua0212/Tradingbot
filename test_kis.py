@@ -100,6 +100,11 @@ def test_retry_get_but_never_order():
     assert sum(1 for x in s.calls if "order-cash" in x[1]) == 1
 
 
+def test_get_survives_five_ledger_rate_errors():
+    busy = [Resp(500, {"rt_cd": "1", "msg_cd": "EGW00215", "msg1": "ledger rate"}) for _ in range(5)]
+    assert client(FakeSession(Resp(200, TOK), *busy, Resp(200, OK))).get_price("005930") == 70000
+
+
 def test_order_validation():
     c = client(FakeSession())
     for args in [("005930", "buy", 0), ("005930", "buy", 1.5), ("005930", "hold", 1)]:
